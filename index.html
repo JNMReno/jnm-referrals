@@ -396,6 +396,27 @@ input.in, select.in, textarea.in{ background:rgba(18,27,33,.9); transition:borde
   @keyframes lit{ 0%{ filter:drop-shadow(0 0 0 rgba(14,181,211,0)); } 60%{ filter:drop-shadow(0 6px 26px rgba(14,181,211,.6)); } 100%{ filter:drop-shadow(0 6px 18px rgba(14,181,211,.35)); } }
 }
 
+/* support messages */
+.opts.five{ grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px; }
+.opts.five .opt.slim{ padding:11px 2px; }
+.opts.five .opt.slim b{ font-size:12.5px; letter-spacing:0; }
+.opts.five .opt.slim .count{ display:block; width:max-content; margin:4px auto 0; }
+@media (max-width:380px){ .opts.five .opt.slim b{ font-size:11.5px; } }
+.link-row{ display:flex; gap:18px; flex-wrap:wrap; margin-top:10px; }
+button.item.thr{ display:block; width:100%; text-align:left; background:none; border:0; border-top:1px solid var(--line); cursor:pointer; color:inherit; }
+button.item.thr:first-child{ border-top:0; }
+button.item.thr:active{ background:rgba(14,181,211,.06); }
+.thr.unread b{ color:#fff; }
+.thr-subj{ font-family:var(--sans); font-size:15px; font-weight:600; margin-top:4px; }
+.thr-prev{ margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+.msgs{ display:flex; flex-direction:column; gap:12px; padding:18px; max-height:60vh; overflow-y:auto; border-top:1px solid var(--line-soft); }
+.msg{ max-width:86%; padding:11px 14px; font-size:15.5px; line-height:1.45; overflow-wrap:anywhere; }
+.msg.me{ align-self:flex-end; background:var(--grad); color:#fff; clip-path:polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%); }
+.msg.them{ align-self:flex-start; background:var(--field); border-left:2px solid var(--cyan); }
+.msg-meta{ font-size:12px; margin-top:6px; color:var(--muted); }
+.msg.me .msg-meta{ color:rgba(255,255,255,.8); }
+.sup-reply{ padding:16px 18px 14px; border-top:1px solid var(--line-soft); }
+.sup-reply .btn{ margin-top:10px; }
 .notes-box{ margin-top:14px; padding:12px; background:rgba(18,27,33,.7); border-left:2px solid var(--cyan); }
 .notes-h, .pnotes-h{ font-family:var(--sans); font-weight:600; font-size:15px; margin-bottom:8px; }
 .note-row, .pnote{ padding:8px 0; border-top:1px solid var(--line-soft); }
@@ -1844,6 +1865,7 @@ const demoDB = {
   save(db){ store.set("jnm_demo_db3", db); }
 };
 const demoSess = role => "jnm_demo_sess_" + role;
+const demoMe = db => { const e = store.get(demoSess("partner"), null); return db.partners.find(x => x.email === e); };
 const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args || {}); if (error) throw error; return data; };
 
 const api = {
@@ -1998,6 +2020,60 @@ const api = {
     await rpc("set_my_reminders", { p_off:off });
   },
   async setLang(l){ if (!LIVE) return; try { await rpc("set_my_lang", { p_lang:l }); } catch(e){ console.warn("lang", e); } },
+  async supMyThreads(){
+    if (!LIVE){ const db = demoDB.load(); const me = demoMe(db); if (!me) return [];
+      return (db.threads || []).filter(t => t.partner_id === me.id).sort((a,b) => b.last_at.localeCompare(a.last_at))
+        .map(t => ({ ...t, unread:t.partner_unread, ...(r => r ? { client_name:r.client_name, client_phone:r.client_phone, client_address:r.client_address } : {})(db.referrals.find(x => x.id === t.referral_id)), preview:(db.smsgs || []).filter(m => m.thread_id === t.id).pop()?.body.slice(0,140) })); }
+    return rpc("support_my_threads");
+  },
+  async supOwnerThreads(){
+    if (!LIVE){ const db = demoDB.load();
+      return (db.threads || []).slice().sort((a,b) => b.last_at.localeCompare(a.last_at)).map(t => { const p = db.partners.find(x => x.id === t.partner_id) || {}; const r = db.referrals.find(x => x.id === t.referral_id);
+        return { ...t, partner_name:p.name, partner_type:p.partner_type, partner_phone:p.phone, unread:t.owner_unread, client_name:r ? r.client_name : null, preview:(db.smsgs || []).filter(m => m.thread_id === t.id).pop()?.body.slice(0,140) }; }); }
+    return rpc("support_owner_threads");
+  },
+  async supMessages(id){
+    if (!LIVE){ const db = demoDB.load(); const t = (db.threads || []).find(x => x.id === id); if (!t) return [];
+      if (route() === "owner") t.owner_unread = 0; else t.partner_unread = 0; demoDB.save(db);
+      return (db.smsgs || []).filter(m => m.thread_id === id); }
+    return rpc("support_thread_messages", { p_thread:id });
+  },
+  async supStart(subject, body, referral){
+    if (!LIVE){ const db = demoDB.load(); const me = demoMe(db); db.threads = db.threads || []; db.smsgs = db.smsgs || []; const now = new Date().toISOString();
+      const t = { id:crypto.randomUUID(), partner_id:me.id, referral_id:referral || null, subject, status:"open", started_by:"partner", created_at:now, last_at:now, last_from:"partner", partner_unread:0, owner_unread:1 };
+      db.threads.push(t); db.smsgs.push({ id:crypto.randomUUID(), thread_id:t.id, from_owner:false, body, created_at:now });
+      db.notes = db.notes || []; db.notes.unshift({ id:crypto.randomUUID(), to:"__owner", title:`Message from ${me.name.split(" ")[0]}: ${subject}`, body, path:"#owner-messages", created_at:now, read_at:null });
+      demoDB.save(db); return t.id; }
+    return rpc("support_start", { p_subject:subject, p_body:body, p_referral:referral || null });
+  },
+  async supOwnerStart(pid, subject, body, referral){
+    if (!LIVE){ const db = demoDB.load(); db.threads = db.threads || []; db.smsgs = db.smsgs || []; const now = new Date().toISOString(); const p = db.partners.find(x => x.id === pid);
+      const t = { id:crypto.randomUUID(), partner_id:pid, referral_id:referral || null, subject, status:"open", started_by:"owner", created_at:now, last_at:now, last_from:"owner", partner_unread:1, owner_unread:0 };
+      db.threads.push(t); db.smsgs.push({ id:crypto.randomUUID(), thread_id:t.id, from_owner:true, body, created_at:now });
+      db.notes = db.notes || []; db.notes.unshift({ id:crypto.randomUUID(), to:p.email, title:`New message from JNM: ${subject}`, body, path:"#support", created_at:now, read_at:null });
+      demoDB.save(db); return t.id; }
+    return rpc("support_owner_start", { p_partner:pid, p_subject:subject, p_body:body, p_referral:referral || null });
+  },
+  async supReply(id, body){
+    if (!LIVE){ const db = demoDB.load(); const t = db.threads.find(x => x.id === id); const owner = route() === "owner"; const now = new Date().toISOString(); const p = db.partners.find(x => x.id === t.partner_id);
+      db.smsgs.push({ id:crypto.randomUUID(), thread_id:id, from_owner:owner, body, created_at:now });
+      Object.assign(t, { last_at:now, last_from:owner ? "owner" : "partner", status:"open" });
+      if (owner){ t.partner_unread++; t.owner_unread = 0; } else { t.owner_unread++; t.partner_unread = 0; }
+      db.notes = db.notes || []; db.notes.unshift(owner ? { id:crypto.randomUUID(), to:p.email, title:`New message from JNM: ${t.subject}`, body, path:"#support", created_at:now, read_at:null }
+        : { id:crypto.randomUUID(), to:"__owner", title:`Reply from ${p.name.split(" ")[0]}: ${t.subject}`, body, path:"#owner-messages", created_at:now, read_at:null });
+      demoDB.save(db); return; }
+    await rpc("support_reply", { p_thread:id, p_body:body });
+  },
+  async supSetStatus(id, st){
+    if (!LIVE){ const db = demoDB.load(); db.threads.find(x => x.id === id).status = st; demoDB.save(db); return; }
+    await rpc("support_set_status", { p_thread:id, p_status:st });
+  },
+  async supUnread(role){
+    if (!LIVE){ const db = demoDB.load(); const ts = db.threads || [];
+      if (role === "owner") return ts.filter(t => t.owner_unread > 0).length;
+      const me = demoMe(db); return me ? ts.filter(t => t.partner_id === me.id && t.partner_unread > 0).length : 0; }
+    return rpc("support_unread", { p_owner: role === "owner" });
+  },
   async setRecruiter(pid, rid){
     if (!LIVE){ const db = demoDB.load(); const p = db.partners.find(x => x.id === pid); p.recruited_by = rid;
       const bonus = db.settings?.recruiter_bonus ?? DEFAULT_BONUS;
@@ -2093,7 +2169,7 @@ async function notifyOwner(payload){
 const state = { tiers: DEFAULT_TIERS, me: null, project: null, adminFilter: "new", adminTab: "referrals", partnerFilter: null, justApproved: null, bonus: DEFAULT_BONUS };
 (function(){ const r = new URLSearchParams(location.search).get("ref"); if (r) store.set("jnm_ref", r.trim().toUpperCase()); })();
 const inviteLink = () => appLink() + "?ref=" + encodeURIComponent(state.me?.code || "");
-const VIEWS = { refer:"Refer", mine:"My referrals", invite:"Invite & earn", leaders:"Leaderboard", how:"How it works" };
+const VIEWS = { refer:"Refer", mine:"My referrals", invite:"Invite & earn", leaders:"Leaderboard", support:"Support", how:"How it works" };
 function route(){ const h = location.hash.replace("#",""); return h === "owner" ? "owner" : h === "card" ? "card" : (VIEWS[h] ? h : "refer"); }
 function go(v){ if (location.hash.replace("#","") === v) render(); else location.hash = v; }
 window.addEventListener("hashchange", render);
@@ -2104,6 +2180,7 @@ function renderTabs(cur){
   else tabs.innerHTML = Object.entries(VIEWS).map(([k,v]) => `<button role="tab" aria-selected="${k===cur}" data-go="${k}">${v}</button>`).join("");
   tabs.querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go));
   if (state.unseen && cur !== "owner") setUnseen(state.unseen);
+  if (state.supUnread && cur !== "owner") setSupUnread(state.supUnread);
 }
 const seenKey = () => "jnm_seen_" + (state.me?.id || "");
 const isUnseen = (r, seen) => r.status !== "new" && seen[r.id] !== lastUpdate(r);
@@ -2184,6 +2261,8 @@ const minTier = () => Math.min(...state.tiers.map(t => +t.amount));
 const tierPrice = t => t.boost ? `${money(effAmt(t))} <em class="boost-tag">+${money(t.boost)}</em>` : money(t.amount);
 
 async function render(){
+  if (location.hash === "#owner-messages"){ state.adminTab = "messages"; state.ownerSupThread = null; history.replaceState(null, "", location.pathname + location.search + "#owner"); }
+  if (route() !== "support"){ state.supThread = null; }
   if (SELF_CODE && route() !== "owner") return viewSelf();
   document.body.classList.remove("public");
   const v = route(); renderTabs(v); window.scrollTo(0,0); clearApp(); hideBell();
@@ -2200,7 +2279,9 @@ async function render(){
   if (!state.langSynced){ state.langSynced = true; api.setLang(LANG); }
   if (v === "mine") return viewMine();
   if (v === "invite") return viewInvite();
+  api.supUnread("partner").then(setSupUnread).catch(() => {});
   if (v === "leaders") return viewLeaders();
+  if (v === "support") return viewSupport();
   refreshUnseen();
   return viewRefer();
 }
@@ -2209,7 +2290,16 @@ function loadError(e){ console.error(e); clearApp().innerHTML = `<div class="nee
 let LANG = (() => { const saved = store.get("jnm_lang", null); if (saved === "en" || saved === "es") return saved; return /^es\b/i.test(navigator.language || "") ? "es" : "en"; })();
 document.documentElement.lang = LANG;
 const ES = {
-  "Refer":"Referir", "My referrals":"Mis referidos", "Invite & earn":"Invita y gana", "How it works":"Cómo funciona",
+  "Refer":"Referir", "My referrals":"Mis referidos", "Support":"Soporte",
+  "Questions?":"¿Preguntas?", "Your messages":"Tus mensajes", "Message support":"Escribir a soporte", "Goes straight to JNM":"Llega directo a JNM",
+  "Subject":"Asunto", "Message":"Mensaje", "Send message":"Enviar mensaje", "Sending…":"Enviando…", "Send":"Enviar", "Write a reply…":"Escribe una respuesta…",
+  "Message sent":"Mensaje enviado", "Thanks, we got your message. Someone from JNM will get back to you soon.":"Gracias, recibimos tu mensaje. Alguien de JNM te responderá pronto.",
+  "You'll get a notification and an email when we reply.":"Recibirás una notificación y un correo cuando respondamos.", "View conversation":"Ver conversación", "Back to Support":"Volver a Soporte",
+  "← All messages":"← Todos los mensajes", "New reply":"Nueva respuesta", "Closed":"Cerrada", "Open":"Abierta", "Message us about this":"Escríbenos sobre esto",
+  "No messages yet. Questions, a wrong number, anything at all, send it here.":"Aún no hay mensajes. Preguntas, un número equivocado, lo que sea, envíalo aquí.",
+  "This conversation is closed. Sending a reply reopens it.":"Esta conversación está cerrada. Si respondes, se vuelve a abrir.",
+  "Tell us what you need and we'll take care of it.":"Cuéntanos qué necesitas y nos encargamos.", "e.g. Wrong phone number on a referral":"ej. Teléfono equivocado en un referido",
+  "No messages yet.":"Aún no hay mensajes.", "About your referral":"Sobre tu referido", "JNM Support":"Soporte JNM", "You":"Tú", "Invite & earn":"Invita y gana", "How it works":"Cómo funciona",
   "Earn up to":"Gana hasta", "/Lead":"/Referido", "You earn":"Tú ganas", "Paid to you":"Te hemos pagado", "Per installed job":"Por trabajo instalado", "Account":"Cuenta",
   "Referral Program":"Referidos", "Owner login":"Acceso del dueño",
   "Know someone who needs work done? Get paid for it.":"¿Conoces a alguien que necesita trabajos en su casa? Gana dinero por recomendarlo.",
@@ -2700,7 +2790,7 @@ function openEdit(cfg){
       : f.type === "number" ? `<input class="in" id="ef_${f.key}" type="number" inputmode="numeric" min="0" step="${f.step || 1}" value="${esc(f.value ?? "")}">` 
       : `<input class="in" id="ef_${f.key}" type="${f.type === "tel" ? "tel" : f.type === "email" ? "email" : "text"}"${f.type === "tel" ? ' inputmode="tel"' : ""}${f.readonly ? " readonly" : ""} value="${esc(f.type === "tel" ? fmtPhone(f.value || "") : (f.value || ""))}">`
     }${f.hint ? `<div class="small muted" style="margin-top:6px">${esc(f.hint)}</div>` : ""}</div>`).join("")
-    + `<div class="need err hidden" id="editErr"></div><button class="btn" id="editSave">Save changes</button>`;
+    + `<div class="need err hidden" id="editErr"></div><button class="btn" id="editSave">${esc(cfg.saveLabel || "Save changes")}</button>`;
   cfg.fields.filter(f => f.type === "tel").forEach(f => liveFormat($("#ef_" + f.key)));
   body.oninput = () => $("#editErr").classList.add("hidden");
   const vals = () => Object.fromEntries(cfg.fields.map(f => [f.key, ($("#ef_" + f.key).value || "").trim()]));
@@ -2709,9 +2799,9 @@ function openEdit(cfg){
   $("#editSave").onclick = async () => {
     const v = vals(), err = cfg.validate ? cfg.validate(v) : null, box = $("#editErr");
     if (err){ box.textContent = err; box.classList.remove("hidden"); return; }
-    const b = $("#editSave"); b.disabled = true; b.textContent = "Saving…";
-    try { await cfg.onSave(v); closeEdit(); toast("Changes saved"); if (cfg.after) cfg.after(); }
-    catch(e){ box.textContent = "Couldn't save: " + friendlyErr(e); box.classList.remove("hidden"); b.disabled = false; b.textContent = "Save changes"; }
+    const b = $("#editSave"); b.disabled = true; b.textContent = cfg.savingLabel || "Saving…";
+    try { await cfg.onSave(v); closeEdit(); toast(cfg.savedToast || "Changes saved"); if (cfg.after) cfg.after(); }
+    catch(e){ box.textContent = (cfg.saveLabel ? "Couldn't send: " : "Couldn't save: ") + friendlyErr(e); box.classList.remove("hidden"); b.disabled = false; b.textContent = cfg.saveLabel || "Save changes"; }
   };
 }
 const tierOptions = () => state.tiers.map(t => ({ value:t.key, label:t.label }));
@@ -3103,7 +3193,7 @@ async function viewMine(){
           ${tracker(r)}
           <div class="small next ${r.status}">${NEXT[r.status] || ""}</div>
           ${(r.notes_list || []).length ? `<div class="pnotes"><div class="pnotes-h">Notes from JNM</div><div class="pnote"><div class="note-meta">${fmtDate(r.notes_list[0].created_at)}</div><div class="note-text">${esc(r.notes_list[0].body)}</div></div>${r.notes_list.length > 1 ? `<details class="hist"><summary>See all notes (${r.notes_list.length})</summary>${r.notes_list.slice(1).map(n => `<div class="pnote"><div class="note-meta">${fmtDate(n.created_at)}</div><div class="note-text">${esc(n.body)}</div></div>`).join("")}</details>` : ""}</div>` : ""}
-          ${r.status === "new" ? `<button class="linkbtn" data-edit-ref="${r.id}" style="margin-top:10px;font-size:13px">Edit details</button>` : ""}
+          <div class="link-row">${r.status === "new" ? `<button class="linkbtn" data-edit-ref="${r.id}" style="font-size:13px">Edit details</button>` : ""}<button class="linkbtn" data-ask-ref="${r.id}" style="font-size:13px">Message us about this</button></div>
         </div>`).join("")
       : `<div class="empty">No referrals yet. Your first one takes about 30 seconds.</div>`}
     </section>
@@ -3111,9 +3201,244 @@ async function viewMine(){
     <button class="btn" onclick="go('refer')">Send a referral</button>
     <div style="text-align:center;margin-top:16px"><button class="linkbtn" id="editMe2">Edit my info</button></div>${langBar()}`;
   app.querySelectorAll("[data-edit-ref]").forEach(b => b.onclick = () => editMyReferral(rows.find(r => r.id === b.dataset.editRef)));
+  app.querySelectorAll("[data-ask-ref]").forEach(b => b.onclick = () => { const r = rows.find(x => x.id === b.dataset.askRef); state.supDraft = { subject:`About my referral: ${r.client_name}`, referral:r.id }; state.supThread = null; go("support"); });
   $("#editMe2").onclick = editMyProfile;
   wireNotif("partner");
   const now = Object.fromEntries(rows.map(r => [r.id, lastUpdate(r)])); store.set(seenKey(), now); setUnseen(0); checkCelebrations(rows);
+}
+
+/* ============================================================
+   SUPPORT MESSAGES (partners <-> JNM)
+   ============================================================ */
+const supWhen = iso => { const d = new Date(iso); return d.toLocaleString(LANG === "es" ? "es" : "en-US", { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" }); };
+const supBody = s => esc(s || "").replace(/\n/g, "<br>");
+function setSupUnread(n){
+  state.supUnread = n; const b = document.querySelector('#tabs [data-go="support"]');
+  if (b) b.innerHTML = tr("Support") + (n ? ` <span class="count">${n}</span>` : "");
+}
+function supPoll(fn){
+  clearInterval(state.supPollT);
+  state.supPollT = setInterval(() => { if (!document.getElementById("supThr")) return clearInterval(state.supPollT); if (!document.hidden) fn(); }, 20000);
+}
+function msgList(msgs, role){
+  return msgs.map(m => { const mine = role === "owner" ? m.from_owner : !m.from_owner;
+    const who = m.from_owner ? (role === "owner" ? "You" : "JNM Support") : (role === "owner" ? "Partner" : "You");
+    return `<div class="msg ${mine ? "me" : "them"}"><div class="msg-b">${supBody(m.body)}</div><div class="msg-meta">${who} · ${supWhen(m.created_at)}</div></div>`; }).join("")
+    || `<div class="empty">No messages yet.</div>`;
+}
+function wireReply(root, threadId, onDone){
+  const ta = root.querySelector("#supReply"), b = root.querySelector("#supSend");
+  const sync = () => { b.disabled = !ta.value.trim(); }; ta.oninput = sync; sync();
+  b.onclick = async () => {
+    const body = ta.value.trim(); if (!body) return;
+    b.disabled = true; b.textContent = "Sending…";
+    try { await api.supReply(threadId, body); ta.value = ""; toast("Message sent"); onDone(); }
+    catch(e){ toast("Couldn't send: " + friendlyErr(e)); b.disabled = false; b.textContent = "Send"; }
+  };
+}
+const replyBox = (closed) => `
+  <div class="sup-reply">
+    ${closed ? `<div class="small muted" style="margin-bottom:8px">This conversation is closed. Sending a reply reopens it.</div>` : ""}
+    <textarea class="in" id="supReply" placeholder="Write a reply…" rows="3"></textarea>
+    <button class="btn" id="supSend" style="margin-top:10px">Send</button>
+  </div>`;
+
+/* ---------- partner side ---------- */
+async function viewSupport(){
+  setEarn("Questions?", "Support");
+  if (state.supThread) return viewSupportThread(state.supThread);
+  const app = clearApp();
+  if (state.supSent){
+    const id = state.supSent; state.supSent = null;
+    app.innerHTML = `
+      <section class="sec"><div class="done">
+        <div class="check"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg></div>
+        <h2>Message sent</h2>
+        <p style="margin:10px auto 0;max-width:380px">Thanks, we got your message. Someone from JNM will get back to you soon.</p>
+        <p class="small muted" style="margin:8px auto 0;max-width:380px">You'll get a notification and an email when we reply.</p>
+      </div></section>
+      <button class="btn" id="supView">View conversation</button>
+      <button class="btn ghost" id="supBack">Back to Support</button>${langBar()}`;
+    $("#supView").onclick = () => { state.supThread = id; viewSupport(); };
+    $("#supBack").onclick = () => viewSupport();
+    return;
+  }
+  app.innerHTML = `<section class="sec"><div class="empty">Loading…</div></section>`;
+  let threads = []; try { threads = await api.supMyThreads(); } catch(e){ return loadError(e); }
+  setSupUnread(threads.filter(t => t.unread > 0).length);
+  const draft = state.supDraft || {}; state.supDraft = null;
+  const listSec = `
+    <section class="sec">
+      <div class="sec-h"><span><span class="n">${threads.some(t => t.unread) ? 1 : 2}</span>Your messages</span><span class="aside">${threads.length} total</span></div>
+      ${threads.length ? threads.map(t => `
+        <button class="item thr${t.unread ? " unread" : ""}" data-thr="${t.id}">
+          <div class="item-top"><div style="min-width:0"><b>${t.unread ? '<span class="new-dot"></span>' : ""}${esc(t.subject)}</b>
+            ${t.client_name ? `<div class="small" style="margin-top:3px;color:var(--cyan)">Referral: ${esc(t.client_name)}</div>` : ""}
+            <div class="small muted thr-prev">${t.last_from === "owner" ? "JNM: " : "You: "}${esc(t.preview || "")}</div></div>
+            <div style="text-align:right;flex-shrink:0"><div class="small muted">${timeAgo(t.last_at)}</div>${t.unread ? `<span class="count" style="margin-top:6px">New</span>` : t.status === "closed" ? `<div class="small muted" style="margin-top:6px">Closed</div>` : ""}</div></div>
+        </button>`).join("") : `<div class="empty">No messages yet. Questions, a wrong number, anything at all, send it here.</div>`}
+    </section>`;
+  const newSec = `
+    <section class="sec">
+      <div class="sec-h"><span><span class="n">${threads.some(t => t.unread) ? 2 : 1}</span>Message support</span></div>
+      <div class="sec-b">
+        <div class="field"><label class="l" for="supSubj">Subject</label><input class="in" id="supSubj" maxlength="120" placeholder="e.g. Wrong phone number on a referral" value="${esc(draft.subject || "")}"></div>
+        <div class="field" style="margin-bottom:0"><label class="l" for="supMsg">Message</label><textarea class="in" id="supMsg" rows="5" maxlength="4000" placeholder="Tell us what you need and we'll take care of it."></textarea></div>
+        <button class="btn" id="supGo" disabled>Send message</button>
+      </div>
+    </section>`;
+  app.innerHTML = (threads.some(t => t.unread) ? listSec + newSec : newSec + listSec) +
+    `${CONFIG.COMPANY_PHONE ? `<p class="small muted" style="text-align:center;margin:14px 0 0">Need us right away? Call <a href="tel:${digits(CONFIG.COMPANY_PHONE)}">${esc(CONFIG.COMPANY_PHONE)}</a></p>` : ""}${langBar()}`;
+  const subj = $("#supSubj"), msg = $("#supMsg"), go_ = $("#supGo");
+  const ok = () => { go_.disabled = subj.value.trim().length < 2 || msg.value.trim().length < 2; };
+  subj.oninput = ok; msg.oninput = ok; ok();
+  if (draft.subject) msg.focus();
+  go_.onclick = async () => {
+    go_.disabled = true; go_.textContent = "Sending…";
+    try { const id = await api.supStart(subj.value.trim(), msg.value.trim(), draft.referral || null); state.supSent = id; viewSupport(); }
+    catch(e){ toast("Couldn't send: " + friendlyErr(e)); go_.disabled = false; go_.textContent = "Send message"; }
+  };
+  app.querySelectorAll("[data-thr]").forEach(b => b.onclick = () => { state.supThread = b.dataset.thr; viewSupport(); });
+}
+async function viewSupportThread(id){
+  const app = clearApp();
+  app.innerHTML = `<section class="sec"><div class="empty">Loading…</div></section>`;
+  let threads = [], msgs = [];
+  try { [threads, msgs] = await Promise.all([api.supMyThreads(), api.supMessages(id)]); } catch(e){ return loadError(e); }
+  const t = threads.find(x => x.id === id); if (!t){ state.supThread = null; return viewSupport(); }
+  setSupUnread(threads.filter(x => x.unread > 0 && x.id !== id).length); refreshBell("partner");
+  app.innerHTML = `
+    <div style="margin-top:16px"><button class="linkbtn" id="supBack">← All messages</button></div>
+    <section class="sec" id="supThr">
+      <div class="sec-h"><span style="min-width:0">${esc(t.subject)}</span><span class="aside">${t.status === "closed" ? "Closed" : "Open"}</span></div>
+      ${t.client_name ? `<div class="sec-b" style="padding:12px 18px"><div class="small muted">About your referral</div><b>${esc(t.client_name)}</b>${t.client_phone ? `<div class="small muted">${esc(fmtPhone(t.client_phone))}${t.client_address ? " · " + esc(t.client_address) : ""}</div>` : ""}</div>` : ""}
+      <div class="msgs" id="supMsgs">${msgList(msgs, "partner")}</div>
+      ${replyBox(t.status === "closed")}
+    </section>${langBar()}`;
+  $("#supBack").onclick = () => { state.supThread = null; viewSupport(); };
+  wireReply(app, id, () => viewSupportThread(id));
+  const box = $("#supMsgs"); box.lastElementChild?.scrollIntoView({ block:"nearest" });
+  let n = msgs.length;
+  supPoll(async () => { try { const m = await api.supMessages(id); if (m.length !== n){ n = m.length; $("#supMsgs").innerHTML = msgList(m, "partner"); } } catch(e){} });
+}
+
+/* ---------- owner side ---------- */
+const MSG_TOPICS = [
+  { key:"", label:"General message", subj:() => "", body:() => "" },
+  { key:"phone", label:"Wrong phone number",
+    subj:r => r ? `Wrong phone number: ${r.client_name}` : "Wrong phone number on a referral",
+    body:(r, f) => r ? `Hi ${f}, the phone number on ${r.client_name}'s referral isn't working. The number we have is ${fmtPhone(r.client_phone)}. Can you double-check it and send us the right one? Thanks!`
+                     : `Hi ${f}, one of the phone numbers you sent us isn't working. Can you double-check it and send us the right one? Thanks!` },
+  { key:"address", label:"Wrong or missing address",
+    subj:r => r ? `Address check: ${r.client_name}` : "Address check on a referral",
+    body:(r, f) => r ? `Hi ${f}, we couldn't confirm the address for ${r.client_name} (${r.client_address}). Can you send us the correct address? Thanks!`
+                     : `Hi ${f}, we couldn't confirm an address on one of your referrals. Can you send us the correct one? Thanks!` },
+  { key:"reach", label:"Can't reach the client",
+    subj:r => r ? `Trying to reach ${r.client_name}` : "Trying to reach your referral",
+    body:(r, f) => `Hi ${f}, we've tried reaching ${r ? r.client_name : "your referral"} but haven't connected yet. Do you know a good time to call, or could you give them a heads-up that JNM will be calling? Thanks!` },
+  { key:"question", label:"Question about the lead",
+    subj:r => r ? `Question about ${r.client_name}` : "Quick question",
+    body:(r, f) => `Hi ${f}, quick question${r ? ` about ${r.client_name}` : ""}: ` },
+  { key:"update", label:"Update on the lead",
+    subj:r => r ? `Update on ${r.client_name}` : "Quick update",
+    body:(r, f) => `Hi ${f}, quick update${r ? ` on ${r.client_name}` : ""}: ` },
+];
+function ownerMessagePartner(p, ps, referral){
+  const refs = state.ownerRefs || [];
+  const pick = !p;
+  const opts = (ps || []).filter(x => x.status !== "declined").sort((a,b) => a.name.localeCompare(b.name)).map(x => ({ value:x.id, label:`${x.name} · ${x.partner_type}` }));
+  const stLabel = k => (STATUSES.find(s => s.key === k) || {}).label || k;
+  const leadOpts = pid => [{ value:"", label:"Not about a specific lead" }].concat(refs.filter(r => r.partner_id === pid)
+    .sort((a,b) => b.created_at.localeCompare(a.created_at)).map(r => ({ value:r.id, label:`${r.client_name} · ${stLabel(r.status)} · ${shortDate(r.created_at)}` })));
+  const firstPid = p ? p.id : (opts[0]?.value || "");
+  const partnerOf = pid => (ps || []).find(x => x.id === pid) || p || {};
+  let newId = null, last = { partner:firstPid, lead:referral ? referral.id : "", topic:"" }, filled = { subject:"", body:"" };
+  openEdit({ title: pick ? "New message" : `Message ${p.name.split(" ")[0]}`, saveLabel:"Send message", savingLabel:"Sending…", savedToast:"Message sent. They'll get a notification and an email.",
+    intro: pick ? "Pick the partner and the lead it's about. A topic fills in the message for you, and you can edit it." : `To ${p.name}. They'll get a notification and an email, and can reply in the app.`,
+    fields:[
+      ...(pick ? [{ key:"partner", label:"To", type:"select", value:firstPid, options:opts }] : []),
+      { key:"lead", label:"About which lead?", type:"select", value:last.lead, options:leadOpts(firstPid) },
+      { key:"topic", label:"Topic", type:"select", value:"", options:MSG_TOPICS.map(t => ({ value:t.key, label:t.label })) },
+      { key:"subject", label:"Subject", value: referral ? `About your referral: ${referral.client_name}` : "" },
+      { key:"body", label:"Message", type:"textarea", value:"" }
+    ],
+    onChange:(v, body) => {
+      const pid = pick ? v.partner : p.id;
+      if (pick && pid !== last.partner){ const sel = body.querySelector("#ef_lead"); sel.innerHTML = leadOpts(pid).map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join(""); v.lead = ""; }
+      if (pid === last.partner && v.lead === last.lead && v.topic === last.topic) return;
+      const r = refs.find(x => x.id === v.lead), t = MSG_TOPICS.find(x => x.key === v.topic) || MSG_TOPICS[0];
+      const first = (partnerOf(pid).name || "").split(" ")[0] || "there";
+      const subjEl = body.querySelector("#ef_subject"), bodyEl = body.querySelector("#ef_body");
+      const subj = t.key ? t.subj(r) : (r ? `About your referral: ${r.client_name}` : "");
+      if (!subjEl.value.trim() || subjEl.value === filled.subject || subjEl.value.startsWith("About your referral: ")){ subjEl.value = subj; filled.subject = subj; }
+      const b = t.body(r, first);
+      if (!bodyEl.value.trim() || bodyEl.value === filled.body){ bodyEl.value = b; filled.body = b; }
+      last = { partner:pid, lead:v.lead, topic:v.topic };
+    },
+    validate: v => (pick && !v.partner) ? "Choose a partner." : v.subject.length < 2 ? "Add a subject." : v.body.length < 2 ? "Write a message." : null,
+    onSave: async v => { newId = await api.supOwnerStart(pick ? v.partner : p.id, v.subject, v.body, v.lead || null); },
+    after: () => { state.adminTab = "messages"; state.ownerSupThread = newId; viewOwner(); } });
+}
+async function ownerMessages(ps){
+  const body = $("#aBody");
+  if (state.ownerSupThread) return ownerThread(state.ownerSupThread, ps);
+  body.innerHTML = `<section class="sec"><div class="empty">Loading…</div></section>`;
+  let threads = []; try { threads = await api.supOwnerThreads(); }
+  catch(e){ body.innerHTML = `<div class="need err" style="margin-top:16px">Couldn't load messages: ${esc(friendlyErr(e))}. If you just updated the app, run the v16 SQL in Supabase.</div>`; return; }
+  const f = state.supFilter || "open";
+  const counts = { open: threads.filter(t => t.status === "open").length, closed: threads.filter(t => t.status === "closed").length, all: threads.length };
+  const list = f === "all" ? threads : threads.filter(t => t.status === f);
+  body.innerHTML = `
+    <section class="sec">
+      <div class="sec-h"><span>Messages</span><button class="btn sm" id="supNew">New message</button></div>
+      <div class="filters" id="sflt">${[["open","Open"],["closed","Closed"],["all","All"]].map(([k,v]) => `<button class="chip" data-f="${k}" aria-pressed="${f===k}">${v} ${counts[k]}</button>`).join("")}</div>
+      <div style="margin-top:12px">
+      ${list.length ? list.map(t => `
+        <button class="item thr${t.unread ? " unread" : ""}" data-thr="${t.id}">
+          <div class="item-top"><div style="min-width:0"><b>${t.unread ? '<span class="new-dot"></span>' : ""}${esc(t.partner_name)}</b> <span class="small muted">${esc(t.partner_type)}</span>
+            <div class="thr-subj">${esc(t.subject)}</div>
+            ${t.client_name ? `<div class="small" style="margin-top:3px;color:var(--cyan)">Lead: ${esc(t.client_name)}</div>` : ""}
+            <div class="small muted thr-prev">${t.last_from === "owner" ? "You: " : ""}${esc(t.preview || "")}</div></div>
+            <div style="text-align:right;flex-shrink:0"><div class="small muted">${timeAgo(t.last_at)}</div>${t.unread ? `<span class="count" style="margin-top:6px">${t.unread} new</span>` : t.last_from === "partner" && t.status === "open" ? `<div class="small" style="margin-top:6px;color:var(--warn)">Needs reply</div>` : ""}</div></div>
+        </button>`).join("") : `<div class="empty">${f === "open" ? "No open conversations. When a partner messages support, it lands here." : "Nothing here."}</div>`}
+      </div>
+    </section>`;
+  $("#supNew").onclick = () => ownerMessagePartner(null, ps);
+  $("#sflt").onclick = e => { const b = e.target.closest("[data-f]"); if (!b) return; state.supFilter = b.dataset.f; ownerMessages(ps); };
+  body.querySelectorAll("[data-thr]").forEach(b => b.onclick = () => { state.ownerSupThread = b.dataset.thr; ownerMessages(ps); });
+}
+async function ownerThread(id, ps){
+  const body = $("#aBody");
+  body.innerHTML = `<section class="sec"><div class="empty">Loading…</div></section>`;
+  let threads = [], msgs = [];
+  try { [threads, msgs] = await Promise.all([api.supOwnerThreads(), api.supMessages(id)]); }
+  catch(e){ body.innerHTML = `<div class="need err" style="margin-top:16px">Couldn't load this conversation: ${esc(friendlyErr(e))}</div>`; return; }
+  const t = threads.find(x => x.id === id); if (!t){ state.ownerSupThread = null; return ownerMessages(ps); }
+  const open = threads.filter(x => x.unread > 0 && x.id !== id).length; updateMsgTabCount(open); refreshBell("owner");
+  body.innerHTML = `
+    <div style="margin-top:16px"><button class="linkbtn" id="supBack">← All messages</button></div>
+    <section class="sec" id="supThr">
+      <div class="sec-h"><span style="min-width:0">${esc(t.subject)}</span><span class="badge ${t.status === "open" ? "st-new" : "st-dead"}">${t.status === "open" ? "Open" : "Closed"}</span></div>
+      <div class="sec-b" style="padding-bottom:6px">
+        <dl class="kv" style="margin:0">
+          <dt>Partner</dt><dd>${esc(t.partner_name)} · ${esc(t.partner_type)}<br><a href="tel:${digits(t.partner_phone)}">${esc(fmtPhone(t.partner_phone))}</a></dd>
+          ${t.client_name ? (() => { const r = (state.ownerRefs || []).find(x => x.id === t.referral_id);
+            return `<dt>Lead</dt><dd>${esc(t.client_name)}${r ? ` · ${esc((STATUSES.find(s => s.key === r.status) || {}).label || r.status)}<br><a href="tel:${digits(r.client_phone)}">${esc(fmtPhone(r.client_phone))}</a><br><span class="muted">${esc(r.client_address)}</span><br><button class="linkbtn" id="supEditLead" style="font-size:13px;margin-top:6px">Edit lead details</button>` : ""}</dd>`; })() : ""}
+        </dl>
+      </div>
+      <div class="msgs" id="supMsgs">${msgList(msgs, "owner")}</div>
+      ${replyBox(t.status === "closed")}
+      <div style="padding:0 18px 18px;text-align:center"><button class="linkbtn" id="supStatus">${t.status === "open" ? "Mark as resolved (close)" : "Reopen conversation"}</button></div>
+    </section>`;
+  $("#supBack").onclick = () => { state.ownerSupThread = null; ownerMessages(ps); };
+  $("#supStatus").onclick = async () => { try { await api.supSetStatus(id, t.status === "open" ? "closed" : "open"); toast(t.status === "open" ? "Conversation closed" : "Conversation reopened"); ownerThread(id, ps); } catch(e){ toast("Couldn't update: " + friendlyErr(e)); } };
+  wireReply(body, id, () => ownerThread(id, ps));
+  const el_ = $("#supEditLead"); if (el_) el_.onclick = () => { const r = state.ownerRefs.find(x => x.id === t.referral_id); if (r) ownerEditReferral(r); };
+  let n = msgs.length;
+  supPoll(async () => { try { const m = await api.supMessages(id); if (m.length !== n){ n = m.length; $("#supMsgs").innerHTML = msgList(m, "owner"); } } catch(e){} });
+}
+function updateMsgTabCount(n){
+  const b = document.querySelector('#aTabs [data-a="messages"] b'); if (b) b.innerHTML = "Messages" + (n ? ` <span class="count">${n}</span>` : "");
 }
 
 /* ============================================================
@@ -3208,10 +3533,11 @@ async function viewOwner(){
     $("#lo").onclick = async () => { await api.signOut("owner"); viewOwner(); }; return;
   }
   app.innerHTML = `<section class="sec"><div class="empty">Loading…</div></section>`;
-  let refs = [], ps = [];
-  try { [refs, ps] = await Promise.all([api.allReferrals(), api.partners()]); }
+  let refs = [], ps = [], supN = 0;
+  try { [refs, ps, supN] = await Promise.all([api.allReferrals(), api.partners(), api.supUnread("owner").catch(() => 0)]); }
   catch(e){ app.innerHTML = `<div class="need err" style="margin-top:18px">Couldn't load the dashboard: ${esc(e.message)}.</div><button class="btn ghost" onclick="viewOwner()">Try again</button>`; return; }
 
+  state.ownerRefs = refs;
   const newCount = refs.filter(r => r.status === "new").length;
   const pendingPartners = ps.filter(p => p.status === "pending").length;
   const setupCount = ps.filter(p => needsSetup(p, refs)).length;
@@ -3219,7 +3545,7 @@ async function viewOwner(){
     + refs.filter(r => r.recruiter_id && ["installed","paid"].includes(r.status) && !r.recruiter_paid_at).reduce((s,r) => s + +r.recruiter_bonus, 0);
   const closed = refs.filter(r => ["signed","installed","paid"].includes(r.status)).length;
   setEarn("Owed to partners", money(owed));
-  const alerts = newCount + pendingPartners;
+  const alerts = newCount + pendingPartners + (supN || 0);
   document.title = alerts ? `(${alerts}) JNM Referrals` : "JNM Referrals";
 
   const at = state.adminTab;
@@ -3232,15 +3558,15 @@ async function viewOwner(){
       <div class="stat"><small>Signed</small><b>${closed}</b></div>
       <div class="stat"><small>Partners</small><b>${ps.filter(p => p.status === "approved").length}</b></div>
     </div>
-    <div class="opts four" style="margin-top:18px" id="aTabs">
-      ${[["referrals","Referrals",newCount],["partners","Partners",pendingPartners + setupCount],["leaders","Leaders",0],["payouts","Promote",0]].map(([k,v,c]) => `<button class="opt slim" data-a="${k}" aria-pressed="${at===k}"><b>${v}${c ? ` <span class="count">${c}</span>` : ""}</b></button>`).join("")}
+    <div class="opts five" style="margin-top:18px" id="aTabs">
+      ${[["referrals","Referrals",newCount],["partners","Partners",pendingPartners + setupCount],["messages","Messages",supN || 0],["leaders","Leaders",0],["payouts","Promote",0]].map(([k,v,c]) => `<button class="opt slim" data-a="${k}" aria-pressed="${at===k}"><b>${v}${c ? ` <span class="count">${c}</span>` : ""}</b></button>`).join("")}
     </div>
     <div id="aBody"></div>
     <div class="foot" style="display:flex;justify-content:center;gap:18px;flex-wrap:wrap">
       <button class="linkbtn" id="csv">Export CSV</button><button class="linkbtn" id="refresh">Refresh</button><button class="linkbtn" id="lo">Sign out</button>
     </div>`;
   wireNotif("owner"); syncPush(); refreshBell("owner");
-  $("#aTabs").onclick = e => { const b = e.target.closest("[data-a]"); if (!b) return; state.adminTab = b.dataset.a; state.justUpdated = null; viewOwner(); };
+  $("#aTabs").onclick = e => { const b = e.target.closest("[data-a]"); if (!b) return; state.adminTab = b.dataset.a; state.justUpdated = null; state.ownerSupThread = null; viewOwner(); };
   $("#lo").onclick = async () => { await api.signOut("owner"); viewOwner(); };
   $("#refresh").onclick = () => viewOwner();
   $("#csv").onclick = () => exportCSV(refs, ps);
@@ -3248,6 +3574,7 @@ async function viewOwner(){
   if (at === "partners") ownerPartners(ps, refs);
   if (at === "payouts") ownerPromote();
   if (at === "leaders") ownerLeaders();
+  if (at === "messages") ownerMessages(ps);
 }
 
 const MONEY_STAGES = ["installed","paid"];
@@ -3301,7 +3628,7 @@ function ownerReferrals(refs, ps){
           </dl>
           ${STAMPS.some(k => r[k]) ? `<div class="small muted" style="margin-top:8px">${STAMPS.filter(k => r[k]).map(k => `${(STATUSES.find(s => s.key === k.replace("_at","")) || {}).label} ${shortDate(r[k])}`).join(" · ")}</div>` : ""}
           ${r.edited_at ? `<div class="small" style="margin-top:8px;color:var(--warn)">Edited by partner · ${fmtDate(r.edited_at)}</div>${historyBlock(r.edit_log, "See what changed")}` : ""}
-          <button class="linkbtn" data-edit-ref style="margin-top:10px;font-size:13px">Edit details</button>
+          <div class="link-row"><button class="linkbtn" data-edit-ref style="font-size:13px">Edit details</button><button class="linkbtn" data-msg-ref style="font-size:13px">Message partner</button></div>
           <div class="status-row">${STATUSES.map(s => `<button data-s="${s.key}" aria-pressed="${r.status===s.key}">${s.label}</button>`).join("")}</div>
           <div class="pay-row"><span class="l" style="margin:0">Payout $</span><input class="in" type="number" inputmode="numeric" min="0" step="25" value="${+r.payout}" data-pay>${r.paid_at ? `<span class="small muted">Paid ${fmtDate(r.paid_at)}</span>` : ""}</div>
           <div class="notes-box">
@@ -3329,6 +3656,7 @@ function ownerReferrals(refs, ps){
     };
     wireQB(el, ps);
     el.querySelector("[data-edit-ref]").onclick = () => ownerEditReferral(r);
+    el.querySelector("[data-msg-ref]").onclick = () => ownerMessagePartner(ps.find(x => x.id === r.partner_id) || r.partners, ps, r);
     el.querySelector(".note-post").onclick = async () => {
       const body = el.querySelector(".note-in").value.trim(); if (!body) { el.querySelector(".note-in").focus(); return; }
       const internal = el.querySelector(".note-int").checked; const b = el.querySelector(".note-post"); b.disabled = true; b.textContent = "Posting…";
@@ -3409,7 +3737,7 @@ function ownerPartners(ps, refs){
           <div class="ps-row">${Object.entries(PAYOUT_SETUP).map(([k,v]) => `<button data-ps="${k}" aria-pressed="${(p.payout_status || "not_invited") === k}">${v}</button>`).join("")}</div>
           <button class="linkbtn" data-qb style="margin-top:10px;font-size:12.5px">Copy info for QuickBooks</button>` : p.status === "approved" ? `<div class="small muted" style="margin-top:12px">QuickBooks setup: after their first installed job</div>` : ""}
           ${p.profile_updated_at ? `<div class="small muted" style="margin-top:10px">Info updated ${fmtDate(p.profile_updated_at)}</div>${historyBlock(p.edit_log, "See what changed")}` : ""}
-          <button class="linkbtn" data-edit-p style="margin-top:12px;font-size:13px">Edit details</button>
+          <div class="link-row" style="margin-top:12px"><button class="linkbtn" data-edit-p style="font-size:13px">Edit details</button><button class="linkbtn" data-msg-p style="font-size:13px">Message partner</button></div>
           <div class="act-row">
             ${p.status === "pending" ? `<button class="btn sm" data-act="approved">Approve</button><button class="btn sm ghost" data-act="declined">Decline</button>` : ""}
             ${p.status === "approved" ? `<button class="btn sm ghost" data-act="deactivated">Deactivate</button>` : ""}
@@ -3422,6 +3750,7 @@ function ownerPartners(ps, refs){
     </section>`;
   $("#pflt").onclick = e => { const b = e.target.closest("[data-f]"); if (!b) return; state.partnerFilter = b.dataset.f; state.justApproved = null; ownerPartners(ps, refs); };
   $("#inv").onclick = async () => { try { await navigator.clipboard.writeText(appLink()); toast("Invite link copied"); } catch { prompt("Copy this link:", appLink()); } };
+  $("#aBody").querySelectorAll("[data-msg-p]").forEach(b => b.onclick = () => ownerMessagePartner(ps.find(x => x.id === b.closest("[data-pid]").dataset.pid), ps));
   $("#aBody").querySelectorAll("[data-edit-p]").forEach(b => b.onclick = () => ownerEditPartner(ps.find(x => x.id === b.closest("[data-pid]").dataset.pid), ps));
   $("#aBody").querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
     const id = b.closest("[data-pid]").dataset.pid; const to = b.dataset.act; const p = ps.find(x => x.id === id);
