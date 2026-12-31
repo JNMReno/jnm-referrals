@@ -461,6 +461,13 @@ button.item.thr:active{ background:rgba(14,181,211,.06); }
 .promo-row{ display:flex; justify-content:space-between; gap:12px; align-items:flex-start; padding:12px 0; border-top:1px solid var(--line-soft); }
 .promo-row:first-child{ border-top:0; padding-top:0; }
 .sec-h .btn.sm{ font-size:13px; padding:7px 14px; }
+/* "Get the iPhone app" card */
+.app-top{ display:flex; align-items:center; gap:14px; }
+.app-top img{ flex:none; border-radius:14px; border:1px solid var(--line); }
+.app-top b{ display:block; font-family:var(--sans); font-size:19px; font-weight:600; line-height:1.2; margin-bottom:3px; }
+.app-email{ margin-top:8px; font-family:var(--sans); font-weight:600; font-size:17px; color:var(--cyan); overflow-wrap:anywhere; }
+a.btn{ text-align:center; text-decoration:none; }
+.app-foot{ display:flex; justify-content:space-between; margin-top:16px; }
 body.public nav.tabs, body.public .top-right{ display:none !important; }
 .rec-by{ display:flex; flex-direction:column; gap:2px; margin-bottom:6px; }
 .rec-name{ font-family:var(--sans); font-weight:700; font-size:22px; color:var(--cyan); }
@@ -2360,6 +2367,10 @@ const ES = {
   'Tap the ••• or ⋮ menu at the top and choose "Open in Safari". Apps like Instagram and Facebook can\'t add it to your home screen.':'Toca el menú ••• o ⋮ arriba y elige "Abrir en Safari". Apps como Instagram y Facebook no pueden agregarla a tu pantalla de inicio.',
   'Tap the ••• or ⋮ menu at the top and choose "Open in browser". Apps like Instagram and Facebook can\'t add it to your home screen.':'Toca el menú ••• o ⋮ arriba y elige "Abrir en el navegador". Apps como Instagram y Facebook no pueden agregarla a tu pantalla de inicio.',
   "Add to home screen":"Agregar a la pantalla de inicio", "Later":"Más tarde", "I've added it":"Ya la agregué", "You're all set":"¡Listo!",
+  "JNM Referrals is now an iPhone app":"JNM Referrals ya es una app para iPhone", "Free on the App Store":"Gratis en el App Store", "Get the iPhone app":"Descarga la app para iPhone", "I have the app":"Ya tengo la app",
+  "Your leads, card and messages are already in it. Sign in there with this same email:":"Tus referidos, tu tarjeta y tus mensajes ya están ahí. Inicia sesión en la app con este mismo correo:",
+  "Already a partner? Sign in there with the same email you use here, and your leads will be waiting.":"¿Ya eres socio? Inicia sesión en la app con el mismo correo que usas aquí y tus referidos te estarán esperando.",
+  "Once you're signed in there, delete this icon from your home screen so you don't get alerts twice.":"Cuando hayas iniciado sesión en la app, borra este ícono de tu pantalla de inicio para no recibir las alertas dos veces.",
   "Turn on notifications":"Activar notificaciones", "Not now":"Ahora no", "Notifications are on":"Notificaciones activadas", "Notifications are off. You'll still get email updates.":"Notificaciones desactivadas. Seguirás recibiendo actualizaciones por correo.",
   "Get a notification on your phone when we contact your client, set the appointment, sign, install, and pay you.":"Recibe una notificación en tu teléfono cuando contactemos a tu cliente, programemos la cita, firmemos, instalemos y te paguemos.",
   "Updates":"Novedades", "@Updates":"@Novedades", "Close":"Cerrar", "Updates on your referrals and payouts will show up here.":"Aquí aparecerán las novedades de tus referidos y pagos.", "Just now":"Ahora mismo",
@@ -2473,7 +2484,31 @@ const IS_STANDALONE = () => window.matchMedia("(display-mode: standalone)").matc
 let installEvt = null;
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; const b = $("#a2hsInstall"); if (b) b.classList.remove("hidden"); });
 window.addEventListener("appinstalled", () => { store.set("jnm_a2hs_done", true); const c = $("#a2hs"); if (c) c.remove(); });
+/* ---------- "Get the iPhone app" card: iPhone and iPad only, the App Store app needs iOS 16.4 ---------- */
+const APP_STORE_URL = "https://apps.apple.com/us/app/jnm-referrals/id6850945659";
+const APP_SNOOZE_DAYS = 30;
+const CAN_GET_APP = IS_IOS && (() => { const m = UA.match(/OS (\d+)[_.](\d+)/) || UA.match(/Version\/(\d+)\.(\d+)/); return !m || +m[1] > 16 || (+m[1] === 16 && +m[2] >= 4); })();
+const appCardOn = () => CAN_GET_APP && !store.get("jnm_app_have", false) && Date.now() > store.get("jnm_app_snooze", 0);
+function appCard(signedIn){
+  if (!appCardOn()) return "";
+  if (!signedIn && store.get("jnm_ref", null)) return ""; // invited: apply here first so the invite is credited
+  const email = signedIn && state.me ? state.me.email : "";
+  return `<section class="sec" id="appCard"><div class="sec-b">
+    <div class="app-top"><img src="apple-touch-icon-v2.png" alt="" width="60" height="60"><div><b>JNM Referrals is now an iPhone app</b><span class="small muted">Free on the App Store</span></div></div>
+    <p class="small" style="margin:14px 0 0">${signedIn ? "Your leads, card and messages are already in it. Sign in there with this same email:" : "Already a partner? Sign in there with the same email you use here, and your leads will be waiting."}</p>
+    ${email ? `<div class="app-email">${esc(email)}</div>` : ""}
+    <a class="btn" id="appGet" href="${APP_STORE_URL}" rel="noopener">Get the iPhone app</a>
+    ${signedIn && IS_STANDALONE() ? `<p class="small muted" style="margin:12px 0 0">Once you're signed in there, delete this icon from your home screen so you don't get alerts twice.</p>` : ""}
+    <div class="app-foot"><button class="linkbtn" id="appLater">Not now</button><button class="linkbtn" id="appHave">I have the app</button></div>
+  </div></section>`;
+}
+function wireAppCard(){
+  const c = $("#appCard"); if (!c) return;
+  $("#appLater").onclick = () => { store.set("jnm_app_snooze", Date.now() + APP_SNOOZE_DAYS * 864e5); c.remove(); };
+  $("#appHave").onclick = () => { store.set("jnm_app_have", true); c.remove(); toast("You're all set"); };
+}
 function homeTip(signedIn){
+  if (CAN_GET_APP) return ""; // these phones get the App Store card instead
   if (IS_STANDALONE() || store.get("jnm_a2hs_done", false) || (!IS_IOS && !IS_ANDROID)) return "";
   const shareIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>`;
   let steps;
@@ -2518,6 +2553,7 @@ function notifCard(role){
   if (!LIVE || !PUSH_OK || !state.vapid || location.protocol !== "https:") return "";
   if (Notification.permission !== "default" || store.get("jnm_push_skip_" + role, false)) return "";
   if (IS_IOS && !IS_STANDALONE()) return "";
+  if (role === "partner" && CAN_GET_APP && (appCardOn() || store.get("jnm_app_have", false))) return ""; // the app sends its own alerts
   const owner = role === "owner";
   return `<section class="sec" id="pushCard"><div class="sec-h"><span><span class="n">●</span>Turn on notifications</span></div><div class="sec-b">
     <p class="small" style="margin:0 0 4px">${owner ? "Get a notification on this device the moment a new referral or partner application comes in." : "Get a notification on your phone when we contact your client, set the appointment, sign, install, and pay you."}</p>
@@ -2914,7 +2950,7 @@ function viewSignIn(role, presetEmail){
     ${owner ? "" : `<section class="sec"><div class="sec-b intro"><button class="lang-top" data-lang="${LANG==="es" ? "en" : "es"}">${LANG==="es" ? "English" : "Español"}</button>
         <h1>Know someone who needs work done? Get paid for it.</h1>
         <p class="muted">Send us a homeowner who needs a kitchen, bath, windows, floors, closets or just about any home project. When the job is installed, you earn ${money(minTier())} to ${money(maxTier())}, and you can follow every step along the way.</p>
-      </div></section>${showHomeTip()}`}
+      </div></section>${appCard()}${showHomeTip()}`}
     <section class="sec">
       <div class="sec-h"><span><span class="n">1</span>${owner ? "Owner sign in" : "Sign in or apply"}</span><span class="aside">No password needed</span></div>
       <div class="sec-b">
@@ -2935,7 +2971,7 @@ function viewSignIn(role, presetEmail){
       </div>
     </section>
     ${owner ? "" : footer()}`;
-  wireHomeTip();
+  wireHomeTip(); wireAppCard();
   const msg = (el, text, kind) => { el.className = "need " + (kind || ""); el.textContent = text; };
   let email = "";
   const send = async () => {
@@ -3075,6 +3111,7 @@ function viewRefer(){
     ${pendingBanner()}
     ${promoBanners()}
     ${state.me && state.me.status === "approved" ? `<button class="card-cta" onclick="go('card')"><span class="cc-ic">🪪</span><span><b>My partner card</b><small>Show your QR. They scan, you get credit.</small></span><span class="cc-go">›</span></button>` : ""}
+    ${appCard(true)}
     ${showHomeTip(true)}
     ${notifCard("partner")}
     <section class="sec">
@@ -3100,7 +3137,7 @@ function viewRefer(){
     <button class="btn" id="send" disabled>Send referral</button>
     <div class="sending-as small" style="margin-top:16px"><span class="muted">Signed in as ${esc(me.name)} · ${esc(me.partner_type)}</span><span style="display:flex;gap:14px"><button class="linkbtn" id="editMe">Edit my info</button><button class="linkbtn" id="lo">Sign out</button></span></div>
     ${footer()}`;
-  liveFormat($("#cPhone")); wireHomeTip();
+  liveFormat($("#cPhone")); wireHomeTip(); wireAppCard();
   $("#cLang").onclick = e => { const b = e.target.closest("[data-cl]"); if (!b) return; $("#cLang").querySelectorAll("[data-cl]").forEach(x => x.setAttribute("aria-pressed", x === b)); }; wireNotif("partner"); syncPush();
   $("#lo").onclick = async () => { await api.signOut("partner"); state.project = null; render(); };
   $("#editMe").onclick = editMyProfile;
